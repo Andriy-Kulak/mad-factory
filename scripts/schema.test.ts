@@ -119,7 +119,7 @@ test("meta ads tables enable RLS without policies", async () => {
   const tables = await db.query<{ relname: string; relrowsecurity: boolean }>(
     "select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relname like 'meta_ads_%' order by c.relname",
   );
-  assert.equal(tables.rows.length, 7);
+  assert.equal(tables.rows.length, 8);
   assert.ok(tables.rows.every((row) => row.relrowsecurity));
   const policies = await db.query<{ tablename: string }>("select tablename from pg_policies where schemaname = 'public' and tablename like 'meta_ads_%'");
   assert.deepEqual(policies.rows, []);

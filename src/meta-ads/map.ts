@@ -150,6 +150,10 @@ function dailyMetrics(row: ApiObject, productId: string, currency: string, synce
   const actions = actionsFor(row);
   const videoActions = Array.isArray(row.video_p25_watched_actions) ? (row.video_p25_watched_actions as ApiObject[]) : [];
   const video50 = Array.isArray(row.video_p50_watched_actions) ? (row.video_p50_watched_actions as ApiObject[]) : [];
+  const videoPlays = Array.isArray(row.video_play_actions) ? (row.video_play_actions as ApiObject[]) : [];
+  const videoAverage = Array.isArray(row.video_avg_time_watched_actions) ? (row.video_avg_time_watched_actions as ApiObject[]) : [];
+  const video75 = Array.isArray(row.video_p75_watched_actions) ? (row.video_p75_watched_actions as ApiObject[]) : [];
+  const video95 = Array.isArray(row.video_p95_watched_actions) ? (row.video_p95_watched_actions as ApiObject[]) : [];
   const video100 = Array.isArray(row.video_p100_watched_actions) ? (row.video_p100_watched_actions as ApiObject[]) : [];
   const thruplays = Array.isArray(row.video_thruplay_watched_actions) ? (row.video_thruplay_watched_actions as ApiObject[]) : [];
   const counts = actionCounts(row, config);
@@ -168,6 +172,12 @@ function dailyMetrics(row: ApiObject, productId: string, currency: string, synce
     video_3s_views: summedActionCount(actions, "video_view"),
     video_p25: summedActionCount(videoActions, "video_view"),
     video_p50: summedActionCount(video50, "video_view"),
+    video_plays: summedActionCount(videoPlays, "video_view"),
+    video_avg_watch_seconds: firstActionCount(videoAverage, ["video_view"]),
+    video_p75: summedActionCount(video75, "video_view"),
+    video_p95: summedActionCount(video95, "video_view"),
+    // Preserve Meta's histogram: its indices are not one-second timestamps.
+    video_play_curve: Array.isArray(row.video_play_curve_actions) ? json(row.video_play_curve_actions) : null,
     video_p100: summedActionCount(video100, "video_view"),
     thruplays: summedActionCount(thruplays, "video_view"),
     installs: counts.installs,
