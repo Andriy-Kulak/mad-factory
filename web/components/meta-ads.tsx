@@ -7,13 +7,14 @@ import type { Cell, Column } from "./data-table";
 export const META_RANGES = [7, 14, 28, 90];
 
 /** Meta ads sub-tabs; the date range carries over between them. */
-export function MetaTabs({ slug, active, range }: { slug: string; active: "ads" | "attributes"; range: MetaRange }) {
+export function MetaTabs({ slug, active, range }: { slug: string; active: "ads" | "attributes" | "video"; range: MetaRange }) {
   const qs = range.custom ? `?from=${range.since}&to=${range.until}` : range.days !== 28 ? `?days=${range.days}` : "";
   return (
     <Tabs
       active={active}
       items={[
         { key: "ads", label: "Campaigns & ads", href: `/p/${slug}/meta-ads${qs}` },
+        { key: "video", label: "Video performance", href: `/p/${slug}/meta-ads/video` },
         { key: "attributes", label: "By creative attribute", href: `/p/${slug}/meta-ads/creatives${qs}` },
       ]}
     />

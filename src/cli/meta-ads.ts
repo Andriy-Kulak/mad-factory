@@ -1,5 +1,6 @@
+import { scopeRetentionComparison, retentionComparisonReport, formatRetentionComparison } from "../meta-ads/retention-comparison.ts";
 import { refreshVideoRetention } from "../meta-ads/retention.ts";
-import { readVideoRetention } from "../db/meta-ads-retention.ts";
+import { loadVideoComparison, retentionRange, readVideoRetention } from "../db/meta-ads-retention.ts";
 import { parseArgs } from "node:util";
 import { ATTRIBUTE_KEYS, attributeValue } from "../meta-ads/attributes.ts";
 import { MetaAdsClient } from "../meta-ads/client.ts";
@@ -23,6 +24,9 @@ export { ATTRIBUTE_KEYS };
 const HELP = `Usage: pnpm meta-ads <command> [options]
 
 Commands:
+  compare --product <id|slug> --since YYYY-MM-DD --until YYYY-MM-DD [--adset <id> ...] [--ad <id> ...] [--json]
+                                       Compare ALL matching stored snapshots with shared watch/purchase signals.
+                                       Database only; no Meta calls or writes.
   retention --product <id|slug> --ad <id> [--ad <id> ...] --since YYYY-MM-DD --until YYYY-MM-DD
     --refresh                          Fetch exact-window video metrics with Meta GETs and store them (max 10 ads).
                                        Without --refresh: export stored snapshots as JSON; no Meta calls.
@@ -552,6 +556,16 @@ function metaClient(...args: ConstructorParameters<typeof MetaAdsClient>): MetaA
 }
 
 switch (command) {
+  case "compare": {
+    if (!values.product || !values.since || !values.until) throw new Error("compare requires --product, --since and --until");
+    const range = retentionRange(values.since, values.until);
+    const product = await requireProduct(values.product);
+    const comparison = await loadVideoComparison(product.id);
+    const ads = scopeRetentionComparison(comparison.ads, { ...range, adsetIds: values.adset, adIds: values.ad });
+    const report = { product: product.slug, range, ...retentionComparisonReport(ads) };
+    console.log(values.json ? JSON.stringify(report, null, 2) : `# Video performance: ${range.since} through ${range.until}\n\n${formatRetentionComparison(ads)}`);
+    break;
+  }
   case "retention": {
     if (!values.product || !values.ad?.length || !values.since || !values.until) throw new Error("retention requires --product, --ad, --since and --until");
     const product = await requireProduct(values.product);
