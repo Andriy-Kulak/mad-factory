@@ -236,3 +236,63 @@ test("maps video actions, standard metrics, and country breakdown", () => {
   assert.equal(breakdown.product_id, "product-id");
   assert.equal(breakdown.installs, 2);
 });
+
+test("daily video metrics preserve measured zero, fractional averages and raw histogram bins", () => {
+  const curve = [{ action_type: "video_view", value: [100, 80, 51, 0] }];
+  const daily = dailyRow(
+    {
+      video_play_actions: [{ action_type: "video_view", value: "0" }],
+      video_avg_time_watched_actions: [{ action_type: "video_view", value: "7.25" }],
+      video_p75_watched_actions: [{ action_type: "video_view", value: "0" }],
+      video_p95_watched_actions: [{ action_type: "video_view", value: "0" }],
+      video_play_curve_actions: curve,
+    },
+    "product-id",
+    "USD",
+    "synced",
+  );
+  assert.equal(daily.video_plays, 0);
+  assert.equal(daily.video_avg_watch_seconds, 7.25);
+  assert.equal(daily.video_p75, 0);
+  assert.equal(daily.video_p95, 0);
+  assert.deepEqual(daily.video_play_curve, curve);
+});
+
+test("unavailable daily video metrics stay null rather than becoming measured zero", () => {
+  for (const input of [
+    {},
+    {
+      video_play_actions: [],
+      video_avg_time_watched_actions: [{ action_type: "video_view", value: "unavailable" }],
+      video_p75_watched_actions: [],
+      video_p95_watched_actions: [],
+      video_play_curve_actions: null,
+    },
+  ]) {
+    const daily = dailyRow(input, "product-id", "USD", "synced");
+    assert.equal(daily.video_plays, null);
+    assert.equal(daily.video_avg_watch_seconds, null);
+    assert.equal(daily.video_p75, null);
+    assert.equal(daily.video_p95, null);
+    assert.equal(daily.video_play_curve, null);
+  }
+});
+
+test("country breakdown rows do not inherit daily-only video averages or histograms", () => {
+  const country = breakdownRow(
+    {
+      ad_id: "ad_1",
+      date_start: "2026-01-01",
+      country: "US",
+      video_play_actions: [{ action_type: "video_view", value: "30" }],
+      video_avg_time_watched_actions: [{ action_type: "video_view", value: "7" }],
+      video_play_curve_actions: [{ action_type: "video_view", value: [100, 50, 10] }],
+    },
+    "product-id",
+    "USD",
+    "synced",
+  );
+  for (const field of ["video_plays", "video_avg_watch_seconds", "video_p75", "video_p95", "video_play_curve"]) {
+    assert.ok(!(field in country), `${field} does not belong to country breakdown rows`);
+  }
+});

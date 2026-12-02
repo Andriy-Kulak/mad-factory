@@ -27,6 +27,8 @@ export const AD_FIELDS = `id,name,adset_id,campaign_id,status,effective_status,i
 const INSIGHT_FIELDS =
   "date_start,ad_id,campaign_id,adset_id,impressions,reach,clicks,inline_link_clicks,spend,actions,conversions,cost_per_action_type,video_p25_watched_actions,video_p50_watched_actions,video_p100_watched_actions,video_thruplay_watched_actions,quality_ranking,engagement_rate_ranking,conversion_rate_ranking";
 
+const DAILY_VIDEO_FIELDS = "video_play_actions,video_avg_time_watched_actions,video_play_curve_actions,video_p75_watched_actions,video_p95_watched_actions";
+
 export interface SyncOptions {
   days: number | "auto";
   dryRun: boolean;
@@ -72,13 +74,13 @@ export function autoDays(lastScrapedAt: string | null, now = new Date(), timezon
   return Math.min(MAX_DAYS, Math.max(7, gap + 1));
 }
 
-function insightParams(since: string, until: string, breakdown?: string) {
+export function insightParams(since: string, until: string, breakdown?: string) {
   return {
     level: "ad",
     time_increment: 1,
     time_range: JSON.stringify({ since, until }),
     filtering: JSON.stringify([{ field: "impressions", operator: "GREATER_THAN", value: 0 }]),
-    fields: INSIGHT_FIELDS,
+    fields: breakdown ? INSIGHT_FIELDS : `${INSIGHT_FIELDS},${DAILY_VIDEO_FIELDS}`,
     limit: 500,
     ...(breakdown ? { breakdowns: breakdown } : {}),
   };

@@ -1,3 +1,5 @@
+import { refreshVideoRetention } from "../meta-ads/retention.ts";
+import { readVideoRetention } from "../db/meta-ads-retention.ts";
 import { parseArgs } from "node:util";
 import { ATTRIBUTE_KEYS, attributeValue } from "../meta-ads/attributes.ts";
 import { MetaAdsClient } from "../meta-ads/client.ts";
@@ -21,6 +23,9 @@ export { ATTRIBUTE_KEYS };
 const HELP = `Usage: pnpm meta-ads <command> [options]
 
 Commands:
+  retention --product <id|slug> --ad <id> [--ad <id> ...] --since YYYY-MM-DD --until YYYY-MM-DD
+    --refresh                          Fetch exact-window video metrics with Meta GETs and store them (max 10 ads).
+                                       Without --refresh: export stored snapshots as JSON; no Meta calls.
   sync --product <id|slug> | --all     Pull campaigns, ad sets, ads and daily numbers into the database.
     --days <n|auto>                    Trailing days in the ad account's time zone (default auto; maximum ${MAX_DAYS}).
     --dry-run                          Make API calls and print counts without writing to the database.
@@ -68,6 +73,9 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     product: { type: "string" },
+    since: { type: "string" },
+    until: { type: "string" },
+    refresh: { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     days: { type: "string", default: "auto" },
     "dry-run": { type: "boolean", default: false },
@@ -544,6 +552,16 @@ function metaClient(...args: ConstructorParameters<typeof MetaAdsClient>): MetaA
 }
 
 switch (command) {
+  case "retention": {
+    if (!values.product || !values.ad?.length || !values.since || !values.until) throw new Error("retention requires --product, --ad, --since and --until");
+    const product = await requireProduct(values.product);
+    if (values.refresh) {
+      requireIntegration("meta-ads");
+      await refreshVideoRetention(product.id, values.ad, values.since, values.until);
+    }
+    console.log(JSON.stringify(await readVideoRetention(product.id, values.ad, values.since, values.until), null, 2));
+    break;
+  }
   case "sync":
     await syncCommand();
     break;
