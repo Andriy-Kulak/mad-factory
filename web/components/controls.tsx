@@ -78,18 +78,21 @@ export function useHotkey(key: string, fn: () => void) {
 }
 
 /**
- * Render-as-you-scroll paging: `limit` grows by `pageSize` when the sentinel nears the viewport. Call `reset` when
- * the list's filters change. Render <LoadMore> after the list.
+ * Render-as-you-scroll paging: `limit` grows by `pageSize` when the sentinel nears the viewport. Pass `loaded` for
+ * server-paged lists to request only one page ahead. Call `reset` when the filters change. Render <LoadMore> after the list.
  */
-export function useInfiniteList(total: number, pageSize: number) {
+export function useInfiniteList(total: number, pageSize: number, loaded?: number) {
   const [limit, setLimit] = useState(pageSize);
   const sentinel = useRef<HTMLDivElement>(null);
-  const more = total > limit;
-  const showMore = useCallback(() => setLimit((l) => l + pageSize), [pageSize]);
+  const shown = Math.min(limit, loaded ?? limit);
+  const more = total > shown;
+  const pending = more && shown < limit;
+  const lastAdvance = loaded === undefined ? Infinity : Math.min(loaded, total - 1);
+  const showMore = useCallback(() => setLimit((l) => (l <= lastAdvance ? l + pageSize : l)), [lastAdvance, pageSize]);
   const reset = useCallback(() => setLimit(pageSize), [pageSize]);
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !more) return;
+    if (!el || !more || pending) return;
     const io = new IntersectionObserver(
       (es) => {
         if (es.some((e) => e.isIntersecting)) showMore();
@@ -98,18 +101,18 @@ export function useInfiniteList(total: number, pageSize: number) {
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [more, limit, showMore]);
-  return { limit, more, showMore, reset, sentinel, setLimit };
+  }, [more, pending, limit, showMore]);
+  return { limit, shown, more, pending, showMore, reset, sentinel, setLimit };
 }
 
 export function LoadMore({ list, total, noun = "items" }: { list: ReturnType<typeof useInfiniteList>; total: number; noun?: string }) {
   if (!list.more) return null;
   return (
     <div ref={list.sentinel} className="flex justify-center mt-6">
-      <button type="button" onClick={list.showMore} className="btn">
+      <button type="button" aria-disabled={list.pending || undefined} onClick={list.showMore} className="btn">
         Show more {noun}{" "}
         <span className="text-fg-3 num">
-          ({Math.min(list.limit, total)} of {total})
+          ({Math.min(list.shown, total)} of {total})
         </span>
       </button>
     </div>
