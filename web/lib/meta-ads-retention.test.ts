@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildRetentionComparison, filterRetentionAds, initialRetentionSelection, type RetentionSnapshot } from "./meta-ads-retention.ts";
+import { buildRetentionComparison, filterRetentionAds, initialRetentionSelection, retentionCurvePoints, type RetentionSnapshot } from "./meta-ads-retention.ts";
 
 const snapshot = (patch: Partial<RetentionSnapshot> = {}): RetentionSnapshot => ({
   ad_id: "ad-one",
@@ -91,6 +91,20 @@ test("retention preserves empty responses and snapshot creative identity", () =>
 test("invalid histogram values stay unavailable without shifting bucket indexes", () => {
   const result = build([snapshot({ insights: [{ video_play_curve_actions: [{ action_type: "video_view", value: [100, "missing", 12] }] }] })]);
   assert.equal(result.ads[0]!.curve, null);
+});
+
+test("watch curves preserve native percentages, zeroes, non-monotonic bins and unequal lengths", () => {
+  assert.deepEqual(retentionCurvePoints({ curve: [100, 40, 42, 0] }), [
+    { bucket: 0, rate: 100 },
+    { bucket: 1, rate: 40 },
+    { bucket: 2, rate: 42 },
+    { bucket: 3, rate: 0 },
+  ]);
+  assert.deepEqual(retentionCurvePoints({ curve: [80, 20] }), [
+    { bucket: 0, rate: 80 },
+    { bucket: 1, rate: 20 },
+  ]);
+  assert.deepEqual(retentionCurvePoints({ curve: null }), []);
 });
 
 test("retention filters exact ranges and ad sets without combining data", () => {

@@ -31,6 +31,7 @@ Commands:
     --refresh                          Fetch exact-window video metrics with Meta GETs and store them (max 10 ads).
                                        Without --refresh: export stored snapshots as JSON; no Meta calls.
   sync --product <id|slug> | --all     Pull campaigns, ad sets, ads and daily numbers into the database.
+                                       Also save exact-window video comparisons for the last 7 completed account-local days.
     --days <n|auto>                    Trailing days in the ad account's time zone (default auto; maximum ${MAX_DAYS}).
     --dry-run                          Make API calls and print counts without writing to the database.
   status --product <id|slug>           Show the latest sync, object counts, last-seven-day metrics and creative tags.
