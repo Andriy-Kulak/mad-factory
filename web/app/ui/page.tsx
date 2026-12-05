@@ -18,7 +18,10 @@ export default function ComponentsPage() {
         </Link>
         <span className="text-chrome-fg-3">/</span>
         <span className="text-chrome-fg">Components</span>
-        <Link href="/ui/frame" className="ml-auto hover:text-chrome-fg transition-colors duration-200">
+        <Link href="/ui/retention" className="ml-auto hover:text-chrome-fg transition-colors duration-200">
+          Video performance preview →
+        </Link>
+        <Link href="/ui/frame" className="hover:text-chrome-fg transition-colors duration-200">
           App frame preview →
         </Link>
       </div>

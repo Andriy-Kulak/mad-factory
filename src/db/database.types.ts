@@ -83,6 +83,9 @@ export type Database = {
           raw: Json;
           first_seen_at: string;
           last_seen_at: string;
+          page_avatar_url: string | null;
+          caption: string | null;
+          display_format: string | null;
         };
         Insert: {
           id?: string;
@@ -107,6 +110,9 @@ export type Database = {
           raw: Json;
           first_seen_at?: string;
           last_seen_at?: string;
+          page_avatar_url?: string | null;
+          caption?: string | null;
+          display_format?: string | null;
         };
         Update: {
           id?: string;
@@ -131,6 +137,9 @@ export type Database = {
           raw?: Json;
           first_seen_at?: string;
           last_seen_at?: string;
+          page_avatar_url?: string | null;
+          caption?: string | null;
+          display_format?: string | null;
         };
         Relationships: [];
       };
@@ -899,6 +908,11 @@ export type Database = {
           engagement_rate_ranking: string | null;
           conversion_rate_ranking: string | null;
           synced_at: string;
+          video_plays: number | null;
+          video_avg_watch_seconds: number | null;
+          video_p75: number | null;
+          video_p95: number | null;
+          video_play_curve: Json | null;
         };
         Insert: {
           date: string;
@@ -926,6 +940,11 @@ export type Database = {
           engagement_rate_ranking?: string | null;
           conversion_rate_ranking?: string | null;
           synced_at?: string;
+          video_plays?: number | null;
+          video_avg_watch_seconds?: number | null;
+          video_p75?: number | null;
+          video_p95?: number | null;
+          video_play_curve?: Json | null;
         };
         Update: {
           date?: string;
@@ -953,6 +972,11 @@ export type Database = {
           engagement_rate_ranking?: string | null;
           conversion_rate_ranking?: string | null;
           synced_at?: string;
+          video_plays?: number | null;
+          video_avg_watch_seconds?: number | null;
+          video_p75?: number | null;
+          video_p95?: number | null;
+          video_play_curve?: Json | null;
         };
         Relationships: [];
       };
@@ -1283,6 +1307,48 @@ export type Database = {
           sha256?: string | null;
           raw?: Json;
           last_synced_at?: string;
+        };
+        Relationships: [];
+      };
+      meta_ads_video_retention: {
+        Row: {
+          product_id: string;
+          ad_id: string;
+          since: string;
+          until: string;
+          ad_account_id: string;
+          creative_id: string | null;
+          account_timezone: string;
+          currency: string;
+          request: Json;
+          insights: Json;
+          fetched_at: string;
+        };
+        Insert: {
+          product_id: string;
+          ad_id: string;
+          since: string;
+          until: string;
+          ad_account_id: string;
+          creative_id?: string | null;
+          account_timezone: string;
+          currency: string;
+          request: Json;
+          insights: Json;
+          fetched_at: string;
+        };
+        Update: {
+          product_id?: string;
+          ad_id?: string;
+          since?: string;
+          until?: string;
+          ad_account_id?: string;
+          creative_id?: string | null;
+          account_timezone?: string;
+          currency?: string;
+          request?: Json;
+          insights?: Json;
+          fetched_at?: string;
         };
         Relationships: [];
       };

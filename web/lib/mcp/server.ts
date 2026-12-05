@@ -6,6 +6,8 @@ import { z } from "zod";
 import { getAppleAdsOverview } from "../apple-ads";
 import { getDb } from "../db";
 import { getMetaAdsOverview } from "../meta-ads";
+import { readVideoRetention, loadVideoComparison } from "../../../src/db/meta-ads-retention.ts";
+import { retentionComparisonReport, scopeRetentionComparison } from "../../../src/meta-ads/retention-comparison.ts";
 import { DEFAULT_WINDOW_DAYS, formatBrief, overviewFor } from "../overview";
 import { dayRange, DOC_DIRS, DOC_EXT, docPath } from "./helpers";
 import { docName, PRODUCT_DOC_KINDS } from "../../../src/lib/product-docs.ts";
@@ -41,7 +43,7 @@ How to work:
 3. Research: competitor_ads (Meta Ad Library ads of competitors and adjacent niches, with each video's angle and hook), organic_posts
    (Instagram/TikTok/Facebook posts scored as outliers against their account's median views), creative_profile for one media file's
    full breakdown, tracked_sources for which pages and accounts are followed. favorites_only narrows both lists to starred items.
-4. experiments / experiment for the tests and their rules; product_docs for the brand: audiences, angles, claim limits, voice — read before writing copy. Use product_docs for plans and write-ups too; apple_ads and meta_ads for channel detail; list_docs / read_doc for playbooks and design docs.
+4. experiments / experiment for the tests and their rules; product_docs for the brand: audiences, angles, claim limits, voice — read before writing copy. Use product_docs for plans and write-ups too; apple_ads and meta_ads for channel detail; meta_ads_video_retention for stored exact-date video watch metrics and raw retention histograms across selected ads; list_docs / read_doc for playbooks and design docs.
 
 ${scope === "research" ? RESEARCH_RULES : READ_RULES}`;
 
@@ -365,6 +367,27 @@ export function buildMcpServer(key: { scope: McpKeyScope; name: string } = { sco
         countries: o.countries,
         days: o.days,
       });
+    },
+  );
+
+  server.registerTool(
+    "meta_ads_video_retention",
+    {
+      title: "Meta Ads video retention",
+      description:
+        "Read stored exact-window video retention snapshots for 1–10 own ads, including named comparisons, opening/middle hold, CTR and purchase cost with shared definitions, raw Meta histogram buckets, business results, attribution request and freshness. Requires identical explicit dates for comparison. No Meta API calls or refreshes: populate snapshots locally with pnpm meta-ads retention --refresh. Histogram indexes are not seconds; missing values are unavailable, not zero.",
+      inputSchema: {
+        product,
+        ad_ids: z.array(z.string().min(1)).min(1).max(10).describe("Own ad IDs from meta_ads to compare"),
+        since: day.describe("First day of the stored snapshot, YYYY-MM-DD"),
+        until: day.describe("Last day of the stored snapshot, YYYY-MM-DD"),
+      },
+      annotations: readOnly,
+    },
+    async (args) => {
+      const p = await resolveProduct(args.product);
+      const [raw, comparison] = await Promise.all([readVideoRetention(p.id, args.ad_ids, args.since, args.until), loadVideoComparison(p.id)]);
+      return json({ product: p.slug, ...raw, comparison: retentionComparisonReport(scopeRetentionComparison(comparison.ads, { since: args.since, until: args.until, adIds: args.ad_ids })) });
     },
   );
 

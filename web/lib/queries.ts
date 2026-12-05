@@ -1,10 +1,11 @@
 import "server-only";
 import { deflateSync, inflateSync } from "node:zlib";
 import { cache } from "react";
-import { cachedByProduct } from "./cache";
+import { unstable_cache } from "next/cache";
+import { DATA_TTL_SECONDS, cachedByProduct } from "./cache";
 import { getDb } from "./db";
-import { groupAdCards, type AdCard, type AdSourceRow, type CardProfile, type ImpressionRank } from "./ad-cards.ts";
-import { mergeAdRelations } from "../../src/lib/tracked-source-input.ts";
+import { RANK_MAX_AGE_DAYS, currentRanks, groupAdCards, pickRankRuns, type AdCard, type AdSourceRow, type CardProfile, type ImpressionRank, type RankObservation } from "./ad-cards.ts";
+import { mergeAdRelations, type AdRelation } from "../../src/lib/tracked-source-input.ts";
 import { adSourceRelations } from "./tracked-sources";
 import { loadSlimProfiles } from "./creatives";
 import type { AdRow, CreativeRow, ProductRow, ScrapeRunRow, TrackedSourceRow } from "@db/types";
@@ -45,6 +46,13 @@ export const getProductBySlug = cache(async (slug: string): Promise<ProductRow |
   return res.data;
 });
 
+const productBySlugCached = unstable_cache((slug: string) => getProductBySlug(slug), ["productBySlug"], { revalidate: DATA_TTL_SECONDS });
+
+/** getProductBySlug from the data cache, for the tab API that every filter change calls; an unknown slug is looked up fresh. */
+export async function getProductBySlugCached(slug: string): Promise<ProductRow | null> {
+  return (await productBySlugCached(slug)) ?? getProductBySlug(slug);
+}
+
 /** Slug and name of every product, for the product switcher. */
 export async function listProductNames(): Promise<Pick<ProductRow, "slug" | "name">[]> {
   const res = await getDb().from("products").select("slug, name").order("created_at");
@@ -65,57 +73,41 @@ export async function getScrapeRuns(productId: string, limit = 20): Promise<Scra
 }
 
 /**
- * Latest total-impressions rank per ad for a product: per tracked source take the newest impressions-sorted
- * run (and the one before it for movement); an ad surfaced by several sources keeps its best rank.
+ * Current total-impressions rank per ad for a product, from each tracked source's newest scrape runs of the last
+ * RANK_MAX_AGE_DAYS days; a run that failed partway still counts for the ranks it reached (pickRankRuns).
  */
 export async function impressionRanks(productId: string): Promise<Map<string, ImpressionRank>> {
   const db = getDb();
   const runs = await db
     .from("scrape_runs")
-    .select("id,tracked_source_id,started_at")
+    .select("id,tracked_source_id,started_at,status,ads_seen")
     .eq("product_id", productId)
-    .eq("status", "done")
     .eq("collector", "scrapecreators")
+    .gte("started_at", new Date(Date.now() - RANK_MAX_AGE_DAYS * 86_400_000).toISOString())
     .order("started_at", { ascending: false })
-    .limit(500);
+    .limit(1000);
   if (runs.error) fail("scrape_runs", runs.error);
-  const latest = new Set<string>();
-  const previous = new Set<string>();
-  const seen = new Map<string, number>();
-  for (const r of runs.data ?? []) {
-    if (!r.tracked_source_id) continue;
-    const n = seen.get(r.tracked_source_id) ?? 0;
-    if (n === 0) latest.add(r.id);
-    else if (n === 1) previous.add(r.id);
-    seen.set(r.tracked_source_id, n + 1);
-  }
-  const out = new Map<string, ImpressionRank>();
-  const runIds = [...latest, ...previous];
-  if (!runIds.length) return out;
+  const picked = pickRankRuns(
+    (runs.data ?? []).flatMap((r) => (r.tracked_source_id ? [{ id: r.id, trackedSourceId: r.tracked_source_id, startedAt: r.started_at, status: r.status, adsSeen: r.ads_seen ?? 0 }] : [])),
+  );
+  const runIds = picked.flatMap((p) => [...p.current, ...(p.previous ? [p.previous] : [])].map((r) => r.id));
+  if (!runIds.length) return new Map();
 
-  const rows: { scrape_run_id: string; ad_id: string; rank: number; observed_at: string }[] = [];
+  const rows: RankObservation[] = [];
   for (let from = 0; ; from += 1000) {
     const res = await db
       .from("ad_library_observations")
       .select("scrape_run_id,ad_id,rank,observed_at")
       .in("scrape_run_id", runIds)
       .eq("sort_mode", "total_impressions")
+      .order("scrape_run_id")
+      .order("ad_id")
       .range(from, from + 999);
     if (res.error) fail("ad_library_observations", res.error);
-    rows.push(...(res.data ?? []));
+    rows.push(...(res.data ?? []).map((o) => ({ runId: o.scrape_run_id, adId: o.ad_id, rank: o.rank, observedAt: o.observed_at })));
     if ((res.data ?? []).length < 1000) break;
   }
-  const prev = new Map<string, number>();
-  for (const o of rows) {
-    if (previous.has(o.scrape_run_id)) prev.set(o.ad_id, Math.min(prev.get(o.ad_id) ?? Infinity, o.rank));
-  }
-  for (const o of rows) {
-    if (!latest.has(o.scrape_run_id)) continue;
-    const cur = out.get(o.ad_id);
-    if (!cur || o.rank < cur.rank) out.set(o.ad_id, { rank: o.rank, prevRank: null, observedAt: o.observed_at });
-  }
-  for (const [adId, r] of out) r.prevRank = prev.get(adId) ?? null;
-  return out;
+  return currentRanks(picked, rows);
 }
 
 /** Longest primary text sent to the browser per card; Ad Library copy rarely runs past it. */
@@ -123,6 +115,25 @@ const BODY_MAX = 2000;
 
 /** product_ads rows per cached chunk; each chunk is cached on its own so it stays under Next's 2MB cache-entry limit. */
 const AD_PAGE_ROWS = 1000;
+
+/*
+ * A chunk query reads each ad's raw payload and is heavy. All chunks at once hit the statement timeout and hold up
+ * every other query, so only a few run at a time.
+ */
+const AD_PAGE_CONCURRENCY = 3;
+let adPagesRunning = 0;
+const adPagesWaiting: (() => void)[] = [];
+async function adPageSlot<T>(run: () => PromiseLike<T>): Promise<T> {
+  if (adPagesRunning >= AD_PAGE_CONCURRENCY) await new Promise<void>((go) => adPagesWaiting.push(go));
+  else adPagesRunning++;
+  try {
+    return await run();
+  } finally {
+    const next = adPagesWaiting.shift();
+    if (next) next();
+    else adPagesRunning--;
+  }
+}
 
 /** One chunk of a product's Ad Library ads (product_ads rows from ad_id `start` up to the next chunk's) plus their media files' slim profiles. */
 interface AdPage {
@@ -132,7 +143,7 @@ interface AdPage {
 
 async function adPage(productId: string, start: string, end: string | null): Promise<AdPage> {
   const cols = `tracked_source_id,ad:ads(id,external_id,advertiser_id,advertiser_name,body_text,title,cta_text,link_url,start_date,end_date,is_active,platforms,collation_id,collation_count,first_seen_at,
-    avatar:raw->snapshot->>page_profile_picture_url,caption:raw->snapshot->>caption,format:raw->snapshot->>display_format,
+    avatar:page_avatar_url,caption,format:display_format,
     ad_creatives(position,creatives(sha256,public_url,media_type)))`;
   type Row = {
     id: string;
@@ -158,7 +169,7 @@ async function adPage(productId: string, start: string, end: string | null): Pro
   // Keyset bounds, not an offset: deep offsets over this embedded join hit the database statement timeout.
   let q = getDb().from("product_ads").select(cols).eq("product_id", productId).gte("ad_id", start);
   if (end) q = q.lt("ad_id", end);
-  const res = await q.order("ad_id");
+  const res = await adPageSlot(() => q.order("ad_id"));
   if (res.error) fail("product_ads", res.error);
   const links: AdPage["links"] = [];
   for (const { tracked_source_id, ad } of (res.data ?? []) as unknown as { tracked_source_id: string | null; ad: Row | null }[]) {
@@ -217,10 +228,11 @@ interface AdLoaders {
   starts: (productId: string) => Promise<string[]>;
   page: (productId: string, start: string, end: string | null) => Promise<AdPage>;
   ranks: (productId: string) => Promise<Map<string, ImpressionRank>>;
+  relations: (productId: string) => Promise<Map<string, AdRelation>>;
 }
 
 async function buildCompetitorAds(productId: string, load: AdLoaders): Promise<AdCard[]> {
-  const [starts, ranks, relations] = await Promise.all([load.starts(productId), load.ranks(productId), adSourceRelations(productId)]);
+  const [starts, ranks, relations] = await Promise.all([load.starts(productId), load.ranks(productId), load.relations(productId)]);
   const pages = await Promise.all(starts.map((start, i) => load.page(productId, start, starts[i + 1] ?? null)));
   const rows = new Map<string, AdSourceRow>();
   const profiles = new Map<string, CardProfile>();
@@ -245,14 +257,20 @@ async function buildCompetitorAds(productId: string, load: AdLoaders): Promise<A
  * then gets its media file's slim creative profile (angle, persona, hook…) when one exists.
  */
 export function competitorAds(productId: string): Promise<AdCard[]> {
-  return buildCompetitorAds(productId, { starts: adPageStarts, page: adPage, ranks: impressionRanks });
+  return buildCompetitorAds(productId, { starts: adPageStarts, page: adPage, ranks: impressionRanks, relations: adSourceRelations });
 }
 
 const pack = (v: unknown) => deflateSync(JSON.stringify(v)).toString("base64");
 const unpack = <T>(payload: string) => JSON.parse(inflateSync(Buffer.from(payload, "base64")).toString("utf8")) as T;
-const adPageStartsCached = cachedByProduct("competitorAdPageStarts", adPageStarts);
-const adPageCached = cachedByProduct("competitorAdPage", async (productId: string, start: string, end: string | null) => pack(await adPage(productId, start, end)));
-const impressionRanksCached = cachedByProduct("impressionRanks", async (productId: string) => pack([...(await impressionRanks(productId))]));
+/*
+ * Ads and ranks change when a scrape runs, about once a day, and a rebuild is heavy, so they are kept longer than
+ * other data. Source changes made in the app clear them at once through the product tag.
+ */
+const AD_DATA_TTL_SECONDS = 15 * 60;
+const adPageStartsCached = cachedByProduct("competitorAdPageStarts", adPageStarts, AD_DATA_TTL_SECONDS);
+const adPageCached = cachedByProduct("competitorAdPage", async (productId: string, start: string, end: string | null) => pack(await adPage(productId, start, end)), AD_DATA_TTL_SECONDS);
+const impressionRanksCached = cachedByProduct("impressionRanks", async (productId: string) => pack([...(await impressionRanks(productId))]), AD_DATA_TTL_SECONDS);
+const adSourceRelationsCached = cachedByProduct("adSourceRelations", async (productId: string) => [...(await adSourceRelations(productId))]);
 
 /** competitorAds from the per-product cache, stored in chunks (one cache entry for everything went over 2MB and was never cached). */
 export function competitorAdsCached(productId: string): Promise<AdCard[]> {
@@ -260,6 +278,7 @@ export function competitorAdsCached(productId: string): Promise<AdCard[]> {
     starts: adPageStartsCached,
     page: async (id, start, end) => unpack<AdPage>(await adPageCached(id, start, end)),
     ranks: async (id) => new Map(unpack<[string, ImpressionRank][]>(await impressionRanksCached(id))),
+    relations: async (id) => new Map(await adSourceRelationsCached(id)),
   });
 }
 

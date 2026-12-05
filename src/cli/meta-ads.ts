@@ -1,3 +1,6 @@
+import { scopeRetentionComparison, retentionComparisonReport, formatRetentionComparison } from "../meta-ads/retention-comparison.ts";
+import { refreshVideoRetention } from "../meta-ads/retention.ts";
+import { loadVideoComparison, retentionRange, readVideoRetention } from "../db/meta-ads-retention.ts";
 import { parseArgs } from "node:util";
 import { ATTRIBUTE_KEYS, attributeValue } from "../meta-ads/attributes.ts";
 import { MetaAdsClient } from "../meta-ads/client.ts";
@@ -8,7 +11,7 @@ import { activateObjects, defaultDeps as activateDeps } from "../meta-ads/activa
 import { createAdFromTemplate, defaultDeps as createAdDeps, type TextMode } from "../meta-ads/create-ad.ts";
 import { copyAdset, defaultDeps as updateAdsetDeps, updateAdset } from "../meta-ads/update-adset.ts";
 import { defaultDeps as adTextDeps, updateAdText } from "../meta-ads/update-ad-text.ts";
-import { defaultDeps as launchDeps, launch } from "../meta-ads/launch.ts";
+import { defaultDeps as launchDeps, launch, launchCallCeiling, MAX_LAUNCH_ADS, parseLaunchSpec } from "../meta-ads/launch.ts";
 import { defaultDeps as verifyDeps, formatVerifyTable, verifyPlan } from "../meta-ads/verify.ts";
 import { addMetaAdsChange, getDb, listTrackedSourcesBySource, requireProduct } from "../db/index.ts";
 import type { Json, TrackedSourceRow } from "../db/types.ts";
@@ -21,6 +24,12 @@ export { ATTRIBUTE_KEYS };
 const HELP = `Usage: pnpm meta-ads <command> [options]
 
 Commands:
+  compare --product <id|slug> --since YYYY-MM-DD --until YYYY-MM-DD [--adset <id> ...] [--ad <id> ...] [--json]
+                                       Compare ALL matching stored snapshots with shared watch/purchase signals.
+                                       Database only; no Meta calls or writes.
+  retention --product <id|slug> --ad <id> [--ad <id> ...] --since YYYY-MM-DD --until YYYY-MM-DD
+    --refresh                          Fetch exact-window video metrics with Meta GETs and store them (max 10 ads).
+                                       Without --refresh: export stored snapshots as JSON; no Meta calls.
   sync --product <id|slug> | --all     Pull campaigns, ad sets, ads and daily numbers into the database.
     --days <n|auto>                    Trailing days in the ad account's time zone (default auto; maximum ${MAX_DAYS}).
     --dry-run                          Make API calls and print counts without writing to the database.
@@ -51,6 +60,7 @@ Commands:
   launch --product <id|slug> --spec <file.json> [--validate-only]
                                        Create every ad in the spec PAUSED, activate them (paced), then mirror
                                        them into the DB. Keep the spec in local/; its plan field is a document name.
+                                       At most ${MAX_LAUNCH_ADS} ads per spec; the call ceiling is sized from it (${launchCallCeiling(MAX_LAUNCH_ADS)} for ${MAX_LAUNCH_ADS}).
   ad-text --product <id|slug> --ad <id> --title <t> ... --body <b> ... --plan <name>
             [--validate-only] [--text-mode feed|single]
                                        Swap an ad's headlines/primary text (rebuilds the inline creative; the ad
@@ -68,6 +78,9 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     product: { type: "string" },
+    since: { type: "string" },
+    until: { type: "string" },
+    refresh: { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     days: { type: "string", default: "auto" },
     "dry-run": { type: "boolean", default: false },
@@ -470,7 +483,9 @@ async function createAdCommand(): Promise<void> {
 async function launchCommand(): Promise<void> {
   if (!values.product) throw new Error("launch needs --product <id|slug>");
   if (!values.spec) throw new Error("launch needs --spec <file.json>");
-  const client = metaClient();
+  // Parse first: a spec over MAX_LAUNCH_ADS stops here, and the call ceiling is sized from the spec.
+  const spec = parseLaunchSpec(await launchDeps.readFile(values.spec));
+  const client = metaClient({ maxCalls: launchCallCeiling(spec.ads.length) });
   await launch(client, values.product, { specPath: values.spec, validateOnly: values["validate-only"] }, launchDeps);
 }
 
@@ -544,6 +559,26 @@ function metaClient(...args: ConstructorParameters<typeof MetaAdsClient>): MetaA
 }
 
 switch (command) {
+  case "compare": {
+    if (!values.product || !values.since || !values.until) throw new Error("compare requires --product, --since and --until");
+    const range = retentionRange(values.since, values.until);
+    const product = await requireProduct(values.product);
+    const comparison = await loadVideoComparison(product.id);
+    const ads = scopeRetentionComparison(comparison.ads, { ...range, adsetIds: values.adset, adIds: values.ad });
+    const report = { product: product.slug, range, ...retentionComparisonReport(ads) };
+    console.log(values.json ? JSON.stringify(report, null, 2) : `# Video performance: ${range.since} through ${range.until}\n\n${formatRetentionComparison(ads)}`);
+    break;
+  }
+  case "retention": {
+    if (!values.product || !values.ad?.length || !values.since || !values.until) throw new Error("retention requires --product, --ad, --since and --until");
+    const product = await requireProduct(values.product);
+    if (values.refresh) {
+      requireIntegration("meta-ads");
+      await refreshVideoRetention(product.id, values.ad, values.since, values.until);
+    }
+    console.log(JSON.stringify(await readVideoRetention(product.id, values.ad, values.since, values.until), null, 2));
+    break;
+  }
   case "sync":
     await syncCommand();
     break;

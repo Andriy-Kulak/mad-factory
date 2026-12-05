@@ -19,13 +19,16 @@ export const SOURCE = "meta_ads";
 export const MAX_DAYS = 28;
 
 const CAMPAIGN_FIELDS = "id,name,objective,status,effective_status,daily_budget,lifetime_budget,bid_strategy,created_time,updated_time";
-const ADSET_FIELDS =
+// Exported: launch reads its ad set with these fields to mirror it.
+export const ADSET_FIELDS =
   "id,campaign_id,name,status,effective_status,optimization_goal,billing_event,bid_amount,daily_budget,lifetime_budget,targeting,promoted_object,learning_stage_info,is_skadnetwork_attribution";
 const CREATIVE_FIELDS = "id,name,title,body,call_to_action_type,video_id,image_hash,thumbnail_url,object_story_spec,asset_feed_spec";
 // Exported: launch mirrors freshly created ads with exactly the sync's fields.
 export const AD_FIELDS = `id,name,adset_id,campaign_id,status,effective_status,issues_info,created_time,updated_time,creative{${CREATIVE_FIELDS}}`;
 const INSIGHT_FIELDS =
   "date_start,ad_id,campaign_id,adset_id,impressions,reach,clicks,inline_link_clicks,spend,actions,conversions,cost_per_action_type,video_p25_watched_actions,video_p50_watched_actions,video_p100_watched_actions,video_thruplay_watched_actions,quality_ranking,engagement_rate_ranking,conversion_rate_ranking";
+
+const DAILY_VIDEO_FIELDS = "video_play_actions,video_avg_time_watched_actions,video_play_curve_actions,video_p75_watched_actions,video_p95_watched_actions";
 
 export interface SyncOptions {
   days: number | "auto";
@@ -72,13 +75,13 @@ export function autoDays(lastScrapedAt: string | null, now = new Date(), timezon
   return Math.min(MAX_DAYS, Math.max(7, gap + 1));
 }
 
-function insightParams(since: string, until: string, breakdown?: string) {
+export function insightParams(since: string, until: string, breakdown?: string) {
   return {
     level: "ad",
     time_increment: 1,
     time_range: JSON.stringify({ since, until }),
     filtering: JSON.stringify([{ field: "impressions", operator: "GREATER_THAN", value: 0 }]),
-    fields: INSIGHT_FIELDS,
+    fields: breakdown ? INSIGHT_FIELDS : `${INSIGHT_FIELDS},${DAILY_VIDEO_FIELDS}`,
     limit: 500,
     ...(breakdown ? { breakdowns: breakdown } : {}),
   };
