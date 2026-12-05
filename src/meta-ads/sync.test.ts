@@ -5,6 +5,48 @@ import type { MetaAdsClient } from "./client.ts";
 import type { TrackedSourceRow } from "../db/types.ts";
 import type { ApiObject } from "./types.ts";
 
+test("call ceiling on retention preserves fetched daily metrics and records a failed run without claiming snapshot freshness", async () => {
+  const originalFetch = globalThis.fetch;
+  const previousEnv = { SUPABASE_URL: process.env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
+  const writes: { table: string; body: unknown }[] = [];
+  process.env.SUPABASE_URL = "https://database.example.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "fictional-test-key";
+  globalThis.fetch = (async (input, init) => {
+    const table = new URL(String(input)).pathname.split("/").pop()!;
+    const body = JSON.parse(String(init?.body ?? "null"));
+    writes.push({ table, body });
+    return new Response(init?.method === "POST" && table === "scrape_runs" ? JSON.stringify({ id: "run-one" }) : null, {
+      status: init?.method === "POST" && table === "scrape_runs" ? 201 : 204,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const client = {
+      get: async () => ({ currency: "USD", timezone_name: "UTC" }),
+      getAll: async (path: string, params: ApiObject) => {
+        if (path.endsWith("/campaigns")) return [{ id: "campaign" }];
+        if (path.endsWith("/adsets")) return [{ id: "set", campaign_id: "campaign" }];
+        if (path.endsWith("/ads")) return [{ id: "video-ad", adset_id: "set", creative: { id: "creative", video_id: "video" } }];
+        if (!("time_increment" in params)) throw new Error("call ceiling reached");
+        return [{ ad_id: "video-ad", campaign_id: "campaign", adset_id: "set", date_start: "2026-10-08", spend: "12", impressions: "100", country: "US" }];
+      },
+    } as unknown as MetaAdsClient;
+    const source = { source: "meta_ads", kind: "ad_account", value: "act_123", id: "source", product_id: "product", config: {} } as TrackedSourceRow;
+    await assert.rejects(syncAccount(client, source, { days: 1, dryRun: false, now: new Date("2026-10-08T12:00:00Z"), log: () => {} }), /call ceiling reached/);
+    const daily = writes.find((write) => write.table === "meta_ads_ad_daily")!.body as { spend: number }[];
+    assert.equal(daily[0]!.spend, 12);
+    assert.ok(writes.some((write) => write.table === "meta_ads_ad_daily_breakdowns"));
+    assert.ok(!writes.some((write) => write.table === "meta_ads_video_retention" || write.table === "tracked_sources"));
+    assert.ok(writes.some((write) => write.table === "scrape_runs" && (write.body as ApiObject).status === "error"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("regular sync requests independent exact-window video comparisons even on a one-day daily backfill", async () => {
   const calls: { path: string; params: ApiObject }[] = [];
   const client = {

@@ -144,8 +144,6 @@ export async function syncAccount(client: MetaAdsClient, ts: TrackedSourceRow, o
 
     const dailyInsights = await client.getAll<ApiObject>(`/${accountId}/insights`, insightParams(since, until));
     const countryInsights = await client.getAll<ApiObject>(`/${accountId}/insights`, insightParams(since, until, "country"));
-    const retentionRange = completedRetentionRange(timezone, options.now);
-    const retentionInsights = await client.getAll<ApiObject>(`/${accountId}/insights`, accountRetentionParams(retentionRange.since, retentionRange.until));
 
     const campaignRows = campaigns.map((row) => campaignRow(row, ts.product_id, ts.id, accountId, currency, syncedAt));
     const adsetRows = eligibleAdsets.map((row) => adsetRow(row, syncedAt));
@@ -156,6 +154,26 @@ export async function syncAccount(client: MetaAdsClient, ts: TrackedSourceRow, o
     });
     const dailyRows = dailyInsights.map((row) => dailyRow(row, ts.product_id, currency, syncedAt, actionTypes));
     const breakdownRows = countryInsights.map((row) => breakdownRow(row, ts.product_id, currency, syncedAt, actionTypes));
+    if (!options.dryRun) {
+      stats.campaigns = await upsertMetaAdsCampaigns(campaignRows);
+      stats.adsets = await upsertMetaAdsAdsets(adsetRows);
+      stats.creatives = await upsertMetaAdsCreatives(creativeRows);
+      stats.ads = await upsertMetaAdsAds(adRows);
+      stats.dailyRows = await upsertMetaAdsAdDaily(dailyRows);
+      stats.breakdownRows = await upsertMetaAdsAdDailyBreakdowns(breakdownRows);
+    } else {
+      stats.campaigns = campaignRows.length;
+      stats.adsets = adsetRows.length;
+      stats.creatives = creativeRows.length;
+      stats.ads = adRows.length;
+      stats.dailyRows = dailyRows.length;
+      stats.breakdownRows = breakdownRows.length;
+    }
+
+    // Save ordinary sync results first: an exhausted call budget or unavailable retention
+    // endpoint must not discard daily metrics already fetched successfully.
+    const retentionRange = completedRetentionRange(timezone, options.now);
+    const retentionInsights = await client.getAll<ApiObject>(`/${accountId}/insights`, accountRetentionParams(retentionRange.since, retentionRange.until));
     const retentionRows = videoRetentionRows(retentionInsights, adRows, new Set(creativeRows.filter((creative) => creative.video_id).map((creative) => creative.id)), {
       productId: ts.product_id,
       accountId,
@@ -164,24 +182,7 @@ export async function syncAccount(client: MetaAdsClient, ts: TrackedSourceRow, o
       ...retentionRange,
       fetchedAt: syncedAt,
     });
-
-    if (!options.dryRun) {
-      stats.campaigns = await upsertMetaAdsCampaigns(campaignRows);
-      stats.adsets = await upsertMetaAdsAdsets(adsetRows);
-      stats.creatives = await upsertMetaAdsCreatives(creativeRows);
-      stats.ads = await upsertMetaAdsAds(adRows);
-      stats.dailyRows = await upsertMetaAdsAdDaily(dailyRows);
-      stats.breakdownRows = await upsertMetaAdsAdDailyBreakdowns(breakdownRows);
-      stats.retentionRows = await upsertMetaAdsVideoRetention(retentionRows);
-    } else {
-      stats.campaigns = campaignRows.length;
-      stats.adsets = adsetRows.length;
-      stats.creatives = creativeRows.length;
-      stats.ads = adRows.length;
-      stats.dailyRows = dailyRows.length;
-      stats.breakdownRows = breakdownRows.length;
-      stats.retentionRows = retentionRows.length;
-    }
+    stats.retentionRows = options.dryRun ? retentionRows.length : await upsertMetaAdsVideoRetention(retentionRows);
 
     options.log(
       `Account ${account.name ?? accountId} [${account.account_status ?? "unknown"}]: ${stats.campaigns} campaign(s), ${stats.adsets} ad set(s), ${stats.creatives} creative(s), ${stats.ads} ad(s), ${stats.dailyRows} daily row(s), ${stats.breakdownRows} breakdown row(s), ${stats.retentionRows} video snapshot(s) (${retentionRange.since} through ${retentionRange.until})`,
