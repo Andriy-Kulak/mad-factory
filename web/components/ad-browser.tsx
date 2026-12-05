@@ -76,9 +76,7 @@ export function AdBrowser({
   const fav: Favorites<AdCard> = { has: isFav, toggle: (a) => (isFav(a) ? setFavs(a.memberIds, false) : setFavs([a.id], true)) };
   // Until the server answers, keep only the cards already here that match the new filters, so none the filters exclude stay on screen.
   const visible = useMemo(() => (updating ? applyAdFilters(ads, f, Date.now(), favs) : ads), [updating, ads, f, favs]);
-  // Cap the list one page past what has loaded, so a sentinel that stays in view while a page is fetching can't
-  // keep raising the limit and queue hundreds of cards.
-  const list = useInfiniteList(updating ? visible.length : Math.min(matched, ads.length + AD_PAGE_SIZE), AD_PAGE_SIZE);
+  const list = useInfiniteList(updating ? visible.length : matched, AD_PAGE_SIZE, updating ? undefined : ads.length);
   useEffect(() => {
     if (!updating && list.limit > ads.length && hasMore) loadMore();
   }, [updating, list.limit, ads.length, hasMore, loadMore]);
