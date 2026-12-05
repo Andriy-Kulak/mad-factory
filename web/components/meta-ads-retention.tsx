@@ -5,15 +5,69 @@ import { Card, Stat, Badge, Button, Empty, NameCell, Pair } from "./ui";
 import { DataTable, type Column } from "./data-table";
 import { useUrlState } from "./controls";
 import { moneyFmt, shortDay } from "./meta-ads";
-import { filterRetentionAds, initialRetentionSelection, retentionSignals, retentionComparisonReport, SIGNAL_DEFINITIONS, type RetentionAd, type RetentionComparison } from "@/lib/meta-ads-retention";
+import {
+  filterRetentionAds,
+  initialRetentionSelection,
+  retentionCurvePoints,
+  retentionSignals,
+  retentionComparisonReport,
+  SIGNAL_DEFINITIONS,
+  type RetentionAd,
+  type RetentionComparison,
+} from "@/lib/meta-ads-retention";
 import { fmtDateTime } from "@/lib/format";
 
-const colors = ["var(--accent)", "var(--warn)", "var(--good)"];
+const colors = ["#6850b5", "#167796", "#b36719"];
 const count = (n: number | null) => (n == null ? "–" : n.toLocaleString("en-US"));
 const ratio = (a: number | null, b: number | null) => (a == null || b == null || b <= 0 ? null : (100 * a) / b);
 const percent = (n: number | null) => (n == null ? "–" : `${n.toFixed(1)}%`);
 const checkpointKeys = ["p25", "p50", "p75", "p95", "p100"] as const;
 const progress = [25, 50, 75, 95, 100];
+
+function WatchCurve({ ads }: { ads: RetentionAd[] }) {
+  const series = ads.map(retentionCurvePoints);
+  const maxBucket = Math.max(1, ...series.map((points) => points.length - 1));
+  const ticks = [...new Set([0, 1, 2, 3, 4].map((part) => Math.round((part * maxBucket) / 4)))];
+  const x = (bucket: number) => 48 + (bucket / maxBucket) * 700;
+  const y = (rate: number) => 220 - rate * 1.9;
+  return (
+    <svg viewBox="0 0 790 264" role="img" aria-label="Watch curve comparison: Meta retention percentage by raw histogram bucket, not seconds" className="w-full max-h-[340px]">
+      <title>Overlaid watch curves for selected ads</title>
+      {[0, 25, 50, 75, 100].map((tick) => (
+        <g key={tick}>
+          <line x1="48" x2="748" y1={y(tick)} y2={y(tick)} stroke="var(--line-2)" />
+          <text x="36" y={y(tick) + 4} textAnchor="end" fill="var(--fg-3)" fontSize="11">
+            {tick}%
+          </text>
+        </g>
+      ))}
+      {ticks.map((tick) => (
+        <text key={tick} x={x(tick)} y="242" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
+          {tick}
+        </text>
+      ))}
+      {ads.map((ad, index) => (
+        <g key={ad.adId}>
+          <path
+            d={series[index]!.map((point, i) => `${i ? "L" : "M"}${x(point.bucket)},${y(point.rate)}`).join(" ")}
+            fill="none"
+            stroke={colors[index]}
+            strokeWidth="2.5"
+            strokeDasharray={index === 1 ? "7 4" : index === 2 ? "2 3" : undefined}
+          />
+          {series[index]!.map((point) => (
+            <circle key={point.bucket} cx={x(point.bucket)} cy={y(point.rate)} r="3" fill={colors[index]}>
+              <title>{`${ad.name}: ${percent(point.rate)} at Meta bucket ${point.bucket}`}</title>
+            </circle>
+          ))}
+        </g>
+      ))}
+      <text x="398" y="262" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
+        Meta retention bucket · not seconds or percentage of video
+      </text>
+    </svg>
+  );
+}
 
 /** Watch checkpoints use known video progress. Raw histogram bins are deliberately not presented as seconds. */
 function WatchChart({ ads }: { ads: RetentionAd[] }) {
@@ -61,6 +115,7 @@ function WatchChart({ ads }: { ads: RetentionAd[] }) {
 }
 
 export function MetaAdsRetention({ data, initial = {} }: { data: RetentionComparison; initial?: { range?: string; adset?: string; compare?: string } }) {
+  const [chart, setChart] = useState<"curve" | "checkpoints">("curve");
   const [rangeKey, setRange] = useState(() => (data.ranges.some((r) => r.key === initial.range) ? initial.range! : (data.ranges[0]?.key ?? "")));
   const [adset, setAdset] = useState(() => (data.ads.some((a) => `${a.since}:${a.until}` === rangeKey && a.adsetId === initial.adset) ? initial.adset! : "*"));
   const filtered = useMemo(() => filterRetentionAds(data.ads, rangeKey, adset), [data.ads, rangeKey, adset]);
@@ -109,7 +164,7 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
     link.click();
     URL.revokeObjectURL(url);
   };
-  if (!data.ranges.length) return <Empty>No video performance snapshots yet. Once a saved comparison is available, its watch checkpoints and purchase results will appear here.</Empty>;
+  if (!data.ranges.length) return <Empty>No video performance snapshots yet. The next regular Meta sync will save a seven-day comparison, including watch curves and purchase results.</Empty>;
   const columns: Column[] = [
     { label: "Ad", sortable: true },
     { label: "Spend", align: "right" },
@@ -150,6 +205,7 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
           {filtered.length} ads · {filtered.filter((a) => a.hasData).length} with performance
         </div>
       </div>
+      <p className="text-[12px] text-fg-3">Exact saved dates, not live data. Regular Meta syncs save the last seven completed days in each account’s time zone; fetched times appear below.</p>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card>
           <Stat label="Spend in this view" value={!spendCoverage ? "–" : homogeneous ? money(spend) : "Mixed currencies"} hint="Same saved dates for every ad" />
@@ -172,7 +228,7 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
         <div className="flex flex-wrap justify-between items-start gap-3 mb-3">
           <div>
             <h2 className="font-semibold text-[16px]">Where viewers drop off</h2>
-            <p className="text-[12px] text-fg-3 mt-1">Video starts reaching each watch checkpoint. Use purchase results alongside attention.</p>
+            <p className="text-[12px] text-fg-3 mt-1">Overlay up to three ads. Compare attention with purchase results, not watch time alone.</p>
           </div>
           <Button variant="primary" disabled={!compared.length} onClick={exportData}>
             Export comparison
@@ -185,7 +241,47 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
         ) : null}
         {compared.length ? (
           <>
-            <WatchChart ads={compared} />
+            <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="Chart type">
+              <Button className={chart === "curve" ? "!bg-accent-soft" : ""} aria-pressed={chart === "curve"} onClick={() => setChart("curve")}>
+                Watch curve
+              </Button>
+              <Button className={chart === "checkpoints" ? "!bg-accent-soft" : ""} aria-pressed={chart === "checkpoints"} onClick={() => setChart("checkpoints")}>
+                Watch checkpoints
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 mb-3" aria-label="Chart legend">
+              {compared.map((ad, i) => (
+                <span key={ad.adId} className="text-[12px] flex items-center gap-2">
+                  <svg width="24" height="8" aria-hidden="true">
+                    <line x1="0" x2="24" y1="4" y2="4" stroke={colors[i]} strokeWidth="3" strokeDasharray={i === 1 ? "7 4" : i === 2 ? "2 3" : undefined} />
+                  </svg>
+                  {ad.name}
+                </span>
+              ))}
+            </div>
+            {chart === "curve" ? (
+              <>
+                {compared.some((ad) => ad.curve?.length) ? (
+                  <WatchCurve ads={compared} />
+                ) : (
+                  <div role="status" className="py-14 text-center text-[13px] text-fg-3">
+                    No watch curves returned for these ads. Choose watch checkpoints for the available measurements.
+                  </div>
+                )}
+                {compared.some((ad) => !ad.curve?.length) && (
+                  <p role="status" className="text-[12px] text-fg-3 mt-2">
+                    Watch curve unavailable:{" "}
+                    {compared
+                      .filter((ad) => !ad.curve?.length)
+                      .map((ad) => ad.name)
+                      .join(", ")}
+                    . Missing curves are not zero performance.
+                  </p>
+                )}
+              </>
+            ) : (
+              <WatchChart ads={compared} />
+            )}
             <div className="grid md:grid-cols-3 gap-3 mt-3">
               {compared.map((ad, i) => (
                 <div key={ad.adId} className="rounded border border-line-2 p-3 min-w-0" style={{ borderTop: `3px solid ${colors[i]}` }}>
@@ -206,6 +302,9 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
                     <span>
                       CPA <strong className="num block">{cash(ad.purchases && ad.spend != null ? ad.spend / ad.purchases : null, ad.currency)}</strong>
                     </span>
+                    <span>
+                      ROAS <strong className="num block">{ad.roas == null ? "–" : `${ad.roas.toFixed(2)}×`}</strong>
+                    </span>
                   </div>
                   <div className="mt-3 text-[11px] text-fg-3">
                     {(ad.purchases ?? 0) < 10 ? <Badge tone="warn">Limited purchase evidence</Badge> : <Badge tone="neutral">{count(ad.videoPlays)} starts</Badge>}
@@ -222,7 +321,10 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
           <div className="py-14 text-center text-[13px] text-fg-3">Select up to three ads below to compare their watch checkpoints.</div>
         )}
         <p className="text-[11px] text-fg-3 mt-4">
-          Lines connect measured checkpoints, not second-by-second retention. Counts can include repeat plays. “–” means unavailable. Raw retention histograms are included in the export.
+          {chart === "curve"
+            ? "Curves show Meta’s raw histogram percentages in bucket order. Buckets are not timestamps and may not represent equal video progress across ads; use checkpoints for a known progress comparison. No second-by-second data is inferred."
+            : "Lines connect measured checkpoints, not second-by-second retention. Different ads may have different lengths."}{" "}
+          Counts can include repeat plays. “–” means unavailable. Raw histograms are included in the export.
         </p>
       </Card>
       <Card className="p-4 sm:p-5">

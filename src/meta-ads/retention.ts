@@ -1,7 +1,8 @@
 import { getDb, unwrap } from "../db/client.ts";
 import { addMetaAdsChange } from "../db/meta-ads.ts";
 import { retentionRange } from "../db/meta-ads-retention.ts";
-import type { Json } from "../db/types.ts";
+import type { Insert, Json } from "../db/types.ts";
+import { dateInZone } from "../apple-ads/map.ts";
 import { MetaAdsClient } from "./client.ts";
 import type { ApiObject, ApiPage } from "./types.ts";
 
@@ -33,6 +34,49 @@ export const RETENTION_FIELDS = [
 export function retentionParams(since: string, until: string) {
   retentionRange(since, until);
   return { fields: RETENTION_FIELDS, time_range: JSON.stringify({ since, until }), use_unified_attribution_setting: true };
+}
+
+/** A fixed, comparable window independent of the daily sync's attribution backfill length. */
+export function completedRetentionRange(timezone: string, now = new Date()) {
+  return { since: dateInZone(timezone, 7, now), until: dateInZone(timezone, 1, now) };
+}
+
+export function accountRetentionParams(since: string, until: string) {
+  return { ...retentionParams(since, until), level: "ad", limit: 500 };
+}
+
+/** One range response per video ad, never an average of daily curves. Missing responses stay empty. */
+export function videoRetentionRows(
+  insights: ApiObject[],
+  ads: { id: string; creative_id?: string | null }[],
+  videoCreativeIds: Set<string>,
+  context: { productId: string; accountId: string; currency: string; timezone: string; since: string; until: string; fetchedAt: string },
+): Insert<"meta_ads_video_retention">[] {
+  const { since, until } = context;
+  const byAd = new Map<string, ApiObject>();
+  for (const insight of insights) {
+    const id = String(insight.ad_id ?? "");
+    if (insight.date_start !== since || insight.date_stop !== until || !id || byAd.has(id)) throw new Error("Expected one exact-window retention response per ad");
+    byAd.set(id, insight);
+  }
+  return ads
+    .filter((ad) => {
+      const insight = byAd.get(ad.id);
+      return (ad.creative_id != null && videoCreativeIds.has(ad.creative_id)) || (Array.isArray(insight?.video_play_actions) && insight.video_play_actions.length > 0);
+    })
+    .map((ad) => ({
+      product_id: context.productId,
+      ad_account_id: context.accountId,
+      ad_id: ad.id,
+      creative_id: ad.creative_id ?? null,
+      since,
+      until,
+      currency: context.currency,
+      account_timezone: context.timezone,
+      fetched_at: context.fetchedAt,
+      request: accountRetentionParams(since, until),
+      insights: (byAd.has(ad.id) ? [byAd.get(ad.id)!] : []) as Json,
+    }));
 }
 
 /** Meta GETs only; writes are limited to our snapshot table and API-call journal. */
