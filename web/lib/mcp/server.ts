@@ -6,7 +6,8 @@ import { z } from "zod";
 import { getAppleAdsOverview } from "../apple-ads";
 import { getDb } from "../db";
 import { getMetaAdsOverview } from "../meta-ads";
-import { readVideoRetention } from "../../../src/db/meta-ads-retention.ts";
+import { readVideoRetention, loadVideoComparison } from "../../../src/db/meta-ads-retention.ts";
+import { retentionComparisonReport, scopeRetentionComparison } from "../../../src/meta-ads/retention-comparison.ts";
 import { DEFAULT_WINDOW_DAYS, formatBrief, overviewFor } from "../overview";
 import { dayRange, DOC_DIRS, DOC_EXT, docPath } from "./helpers";
 import { docName, PRODUCT_DOC_KINDS } from "../../../src/lib/product-docs.ts";
@@ -374,7 +375,7 @@ export function buildMcpServer(key: { scope: McpKeyScope; name: string } = { sco
     {
       title: "Meta Ads video retention",
       description:
-        "Read stored exact-window video retention snapshots for 1–10 own ads, including watch metrics, raw Meta histogram buckets, business results, attribution request and freshness. Requires identical explicit dates for comparison. No Meta API calls or refreshes: populate snapshots locally with pnpm meta-ads retention --refresh. Histogram indexes are not seconds; missing values are unavailable, not zero.",
+        "Read stored exact-window video retention snapshots for 1–10 own ads, including named comparisons, opening/middle hold, CTR and purchase cost with shared definitions, raw Meta histogram buckets, business results, attribution request and freshness. Requires identical explicit dates for comparison. No Meta API calls or refreshes: populate snapshots locally with pnpm meta-ads retention --refresh. Histogram indexes are not seconds; missing values are unavailable, not zero.",
       inputSchema: {
         product,
         ad_ids: z.array(z.string().min(1)).min(1).max(10).describe("Own ad IDs from meta_ads to compare"),
@@ -385,7 +386,8 @@ export function buildMcpServer(key: { scope: McpKeyScope; name: string } = { sco
     },
     async (args) => {
       const p = await resolveProduct(args.product);
-      return json({ product: p.slug, ...(await readVideoRetention(p.id, args.ad_ids, args.since, args.until)) });
+      const [raw, comparison] = await Promise.all([readVideoRetention(p.id, args.ad_ids, args.since, args.until), loadVideoComparison(p.id)]);
+      return json({ product: p.slug, ...raw, comparison: retentionComparisonReport(scopeRetentionComparison(comparison.ads, { since: args.since, until: args.until, adIds: args.ad_ids })) });
     },
   );
 
