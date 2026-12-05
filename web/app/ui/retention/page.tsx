@@ -42,7 +42,7 @@ function sample(index: number, name: string, spend: number, purchases: number, p
     purchaseValue: purchases * 35,
     roas: (purchases * 35) / spend,
     // Fictional histogram shapes, not second-by-second samples.
-    curve: index === 4 ? null : Array.from({ length: index === 3 ? 24 : 32 }, (_, bucket) => Number((100 * Math.exp(-bucket / (index === 2 ? 3.7 : 2.8))).toFixed(1))),
+    curve: index === 4 ? null : Array.from({ length: index === 3 ? 24 : 32 }, (_, bucket) => Number((100 * Math.exp(-bucket / (index === 2 ? 3.7 : index === 3 ? 5 : 2.8))).toFixed(1))),
   };
 }
 

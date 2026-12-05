@@ -24,93 +24,97 @@ const percent = (n: number | null) => (n == null ? "–" : `${n.toFixed(1)}%`);
 const checkpointKeys = ["p25", "p50", "p75", "p95", "p100"] as const;
 const progress = [25, 50, 75, 95, 100];
 
-function WatchCurve({ ads }: { ads: RetentionAd[] }) {
+function WatchCurve({ ads, compact = false }: { ads: RetentionAd[]; compact?: boolean }) {
+  const width = compact ? 320 : 790;
   const series = ads.map(retentionCurvePoints);
   const maxBucket = Math.max(1, ...series.map((points) => points.length - 1));
   const ticks = [...new Set([0, 1, 2, 3, 4].map((part) => Math.round((part * maxBucket) / 4)))];
-  const x = (bucket: number) => 48 + (bucket / maxBucket) * 700;
+  const x = (bucket: number) => 48 + (bucket / maxBucket) * (width - 90);
   const y = (rate: number) => 220 - rate * 1.9;
   return (
-    <svg viewBox="0 0 790 264" role="img" aria-label="Watch curve comparison: Meta retention percentage by raw histogram bucket, not seconds" className="w-full max-h-[340px]">
-      <title>Overlaid watch curves for selected ads</title>
-      {[0, 25, 50, 75, 100].map((tick) => (
-        <g key={tick}>
-          <line x1="48" x2="748" y1={y(tick)} y2={y(tick)} stroke="var(--line-2)" />
-          <text x="36" y={y(tick) + 4} textAnchor="end" fill="var(--fg-3)" fontSize="11">
-            {tick}%
+    <div className={compact ? "@min-[640px]:hidden" : "hidden @min-[640px]:block"}>
+      <svg viewBox={`0 0 ${width} 250`} role="img" aria-label="Watch curve comparison: Meta retention percentage by raw histogram bucket, not seconds" className="w-full max-h-[340px]">
+        <title>Overlaid watch curves for selected ads</title>
+        {[0, 25, 50, 75, 100].map((tick) => (
+          <g key={tick}>
+            <line x1="48" x2={width - 42} y1={y(tick)} y2={y(tick)} stroke="var(--line-2)" />
+            <text x="36" y={y(tick) + 4} textAnchor="end" fill="var(--fg-3)" fontSize={compact ? 12 : 14}>
+              {tick}%
+            </text>
+          </g>
+        ))}
+        {ticks.map((tick) => (
+          <text key={tick} x={x(tick)} y="242" textAnchor="middle" fill="var(--fg-3)" fontSize={compact ? 12 : 14}>
+            {tick}
           </text>
-        </g>
-      ))}
-      {ticks.map((tick) => (
-        <text key={tick} x={x(tick)} y="242" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
-          {tick}
-        </text>
-      ))}
-      {ads.map((ad, index) => (
-        <g key={ad.adId}>
-          <path
-            d={series[index]!.map((point, i) => `${i ? "L" : "M"}${x(point.bucket)},${y(point.rate)}`).join(" ")}
-            fill="none"
-            stroke={colors[index]}
-            strokeWidth="2.5"
-            strokeDasharray={index === 1 ? "7 4" : index === 2 ? "2 3" : undefined}
-          />
-          {series[index]!.map((point) => (
-            <circle key={point.bucket} cx={x(point.bucket)} cy={y(point.rate)} r="3" fill={colors[index]}>
-              <title>{`${ad.name}: ${percent(point.rate)} at Meta bucket ${point.bucket}`}</title>
-            </circle>
-          ))}
-        </g>
-      ))}
-      <text x="398" y="262" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
-        Meta retention bucket · not seconds or percentage of video
-      </text>
-    </svg>
+        ))}
+        {ads.map((ad, index) => (
+          <g key={ad.adId}>
+            <path
+              d={series[index]!.map((point, i) => `${i ? "L" : "M"}${x(point.bucket)},${y(point.rate)}`).join(" ")}
+              fill="none"
+              stroke={colors[index]}
+              strokeWidth="2.5"
+              strokeDasharray={index === 1 ? "7 4" : index === 2 ? "2 3" : undefined}
+            />
+            {series[index]!.map((point) => (
+              <circle key={point.bucket} cx={x(point.bucket)} cy={y(point.rate)} r="3" fill={colors[index]}>
+                <title>{`${ad.name}: ${percent(point.rate)} at Meta bucket ${point.bucket}`}</title>
+              </circle>
+            ))}
+          </g>
+        ))}
+      </svg>
+      <p className="text-center text-[12px] text-fg-3">Meta retention bucket · not seconds or percentage of video</p>
+    </div>
   );
 }
 
 /** Watch checkpoints use known video progress. Raw histogram bins are deliberately not presented as seconds. */
-function WatchChart({ ads }: { ads: RetentionAd[] }) {
+function WatchChart({ ads, compact = false }: { ads: RetentionAd[]; compact?: boolean }) {
+  const width = compact ? 320 : 790;
   const yMax = Math.max(100, ...ads.flatMap((ad) => checkpointKeys.map((k) => ratio(ad[k], ad.videoPlays) ?? 0)));
-  const x = (v: number) => 48 + v * 7;
+  const x = (v: number) => 48 + (v / 100) * (width - 90);
   const y = (v: number) => 220 - (v / yMax) * 190;
   return (
-    <svg viewBox="0 0 790 264" role="img" aria-label="Watch checkpoint comparison: percentage of video starts reaching each percentage of the video" className="w-full max-h-[300px]">
-      <title>Watch checkpoints for selected ads</title>
-      {[0, 25, 50, 75, 100].map((tick) => (
-        <g key={tick}>
-          <line x1="48" x2="748" y1={y(tick)} y2={y(tick)} stroke="var(--line-2)" />
-          <text x="36" y={y(tick) + 4} textAnchor="end" fill="var(--fg-3)" fontSize="11">
-            {tick}%
-          </text>
-        </g>
-      ))}
-      {[0, ...progress].map((tick) => (
-        <text key={tick} x={x(tick)} y="242" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
-          {tick}%
-        </text>
-      ))}
-      {ads.map((ad, index) => {
-        const points = [{ progress: 0, rate: ad.videoPlays && ad.videoPlays > 0 ? 100 : null }, ...checkpointKeys.map((k, i) => ({ progress: progress[i]!, rate: ratio(ad[k], ad.videoPlays) }))];
-        // A missing checkpoint breaks the line instead of inventing a measurement.
-        const path = points.map((p, i) => (p.rate == null ? "" : `${i === 0 || points[i - 1]?.rate == null ? "M" : "L"}${x(p.progress)},${y(p.rate)}`)).join(" ");
-        return (
-          <g key={ad.adId}>
-            <path d={path} fill="none" stroke={colors[index]} strokeWidth="2.5" strokeDasharray={index === 1 ? "7 4" : index === 2 ? "2 3" : undefined} />
-            {points
-              .filter((p) => p.rate != null)
-              .map((p) => (
-                <circle key={p.progress} cx={x(p.progress)} cy={y(p.rate!)} r="4" fill={colors[index]}>
-                  <title>{`${ad.name}: ${percent(p.rate)} at ${p.progress}% of video`}</title>
-                </circle>
-              ))}
+    <div className={compact ? "@min-[640px]:hidden" : "hidden @min-[640px]:block"}>
+      <svg viewBox={`0 0 ${width} 250`} role="img" aria-label="Watch checkpoint comparison: percentage of video starts reaching each percentage of the video" className="w-full max-h-[300px]">
+        <title>Watch checkpoints for selected ads</title>
+        {[0, 25, 50, 75, 100].map((tick) => (
+          <g key={tick}>
+            <line x1="48" x2={width - 42} y1={y(tick)} y2={y(tick)} stroke="var(--line-2)" />
+            <text x="36" y={y(tick) + 4} textAnchor="end" fill="var(--fg-3)" fontSize={compact ? 12 : 14}>
+              {tick}%
+            </text>
           </g>
-        );
-      })}
-      <text x="398" y="262" textAnchor="middle" fill="var(--fg-3)" fontSize="11">
-        Video progress · different ads may have different lengths
-      </text>
-    </svg>
+        ))}
+        {[0, ...progress]
+          .filter((tick) => !compact || tick !== 95)
+          .map((tick) => (
+            <text key={tick} x={x(tick)} y="242" textAnchor="middle" fill="var(--fg-3)" fontSize={compact ? 12 : 14}>
+              {tick}%
+            </text>
+          ))}
+        {ads.map((ad, index) => {
+          const points = [{ progress: 0, rate: ad.videoPlays && ad.videoPlays > 0 ? 100 : null }, ...checkpointKeys.map((k, i) => ({ progress: progress[i]!, rate: ratio(ad[k], ad.videoPlays) }))];
+          // A missing checkpoint breaks the line instead of inventing a measurement.
+          const path = points.map((p, i) => (p.rate == null ? "" : `${i === 0 || points[i - 1]?.rate == null ? "M" : "L"}${x(p.progress)},${y(p.rate)}`)).join(" ");
+          return (
+            <g key={ad.adId}>
+              <path d={path} fill="none" stroke={colors[index]} strokeWidth="2.5" strokeDasharray={index === 1 ? "7 4" : index === 2 ? "2 3" : undefined} />
+              {points
+                .filter((p) => p.rate != null)
+                .map((p) => (
+                  <circle key={p.progress} cx={x(p.progress)} cy={y(p.rate!)} r="4" fill={colors[index]}>
+                    <title>{`${ad.name}: ${percent(p.rate)} at ${p.progress}% of video`}</title>
+                  </circle>
+                ))}
+            </g>
+          );
+        })}
+      </svg>
+      <p className="text-center text-[12px] text-fg-3">Video progress · different ads may have different lengths</p>
+    </div>
   );
 }
 
@@ -224,7 +228,7 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
           <Stat label="Compare creatives" value={`${compared.length} / 3`} hint="Select ads in the table below" />
         </Card>
       </div>
-      <Card className="p-4 sm:p-5">
+      <Card className="@container p-4 sm:p-5">
         <div className="flex flex-wrap justify-between items-start gap-3 mb-3">
           <div>
             <h2 className="font-semibold text-[16px]">Where viewers drop off</h2>
@@ -262,7 +266,10 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
             {chart === "curve" ? (
               <>
                 {compared.some((ad) => ad.curve?.length) ? (
-                  <WatchCurve ads={compared} />
+                  <>
+                    <WatchCurve ads={compared} compact />
+                    <WatchCurve ads={compared} />
+                  </>
                 ) : (
                   <div role="status" className="py-14 text-center text-[13px] text-fg-3">
                     No watch curves returned for these ads. Choose watch checkpoints for the available measurements.
@@ -280,7 +287,10 @@ export function MetaAdsRetention({ data, initial = {} }: { data: RetentionCompar
                 )}
               </>
             ) : (
-              <WatchChart ads={compared} />
+              <>
+                <WatchChart ads={compared} compact />
+                <WatchChart ads={compared} />
+              </>
             )}
             <div className="grid md:grid-cols-3 gap-3 mt-3">
               {compared.map((ad, i) => (
