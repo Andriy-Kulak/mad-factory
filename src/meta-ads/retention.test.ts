@@ -1,10 +1,38 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { retentionRange } from "../db/meta-ads-retention.ts";
-import { retentionInsights, retentionParams } from "./retention.ts";
+import { accountRetentionParams, completedRetentionRange, retentionInsights, retentionParams, videoRetentionRows } from "./retention.ts";
 
 const since = "2026-10-01";
 const until = "2026-10-07";
+
+test("scheduled comparisons use seven completed account-local days, including across daylight savings", () => {
+  assert.deepEqual(completedRetentionRange("America/Los_Angeles", new Date("2026-11-02T01:00:00Z")), { since: "2026-10-25", until: "2026-10-31" });
+  const params = accountRetentionParams(since, until);
+  assert.equal(params.level, "ad");
+  assert.equal("time_increment" in params, false);
+  assert.equal(params.use_unified_attribution_setting, true);
+});
+
+test("scheduled snapshots keep exact responses, exclude image ads and ads outside the mirrored account, and preserve missing video responses", () => {
+  const curve = [{ action_type: "video_view", value: [100, 24, 0] }];
+  const insight = { ad_id: "ad-one", date_start: since, date_stop: until, video_play_curve_actions: curve, video_play_actions: [{ action_type: "video_view", value: "5" }] };
+  const ads = [
+    { id: "ad-one", creative_id: "video-one" },
+    { id: "ad-two", creative_id: "video-two" },
+    { id: "image", creative_id: "still" },
+  ];
+  const context = { productId: "product-one", accountId: "account-one", currency: "USD", timezone: "UTC", since, until, fetchedAt: "2026-10-08T12:00:00Z" };
+  const rows = videoRetentionRows([insight, { ...insight, ad_id: "unmirrored" }], ads, new Set(["video-one", "video-two"]), context);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0]!.insights, [insight]);
+  assert.deepEqual(rows[1]!.insights, []);
+  assert.equal(rows[0]!.product_id, context.productId);
+  assert.equal(rows[0]!.creative_id, "video-one");
+  assert.equal(rows[0]!.account_timezone, "UTC");
+  assert.throws(() => videoRetentionRows([{ ...insight, date_stop: since }], ads, new Set(), context));
+  assert.throws(() => videoRetentionRows([insight, insight], ads, new Set(), context));
+});
 
 test("retention uses a single explicit range with ad-set attribution, never daily aggregation", () => {
   const params = retentionParams(since, until);

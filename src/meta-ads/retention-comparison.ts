@@ -183,6 +183,11 @@ export function initialRetentionSelection(ads: RetentionAd[], requested?: string
     .map((ad) => ad.adId);
 }
 
+/** Preserve the API's bucket positions and percentages; never stretch bins into seconds or video progress. */
+export function retentionCurvePoints(ad: Pick<RetentionAd, "curve">): { bucket: number; rate: number }[] {
+  return ad.curve?.map((rate, bucket) => ({ bucket, rate })) ?? [];
+}
+
 export interface RetentionSignals {
   hookRate: number | null;
   middleHoldRate: number | null;

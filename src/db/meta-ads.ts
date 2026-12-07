@@ -2,6 +2,7 @@ import { getDb } from "./client.ts";
 import { docName } from "../lib/product-docs.ts";
 import type {
   Json,
+  Insert,
   MetaAdsAdDailyBreakdownInsert,
   MetaAdsAdDailyInsert,
   MetaAdsAdInsert,
@@ -44,6 +45,10 @@ export function upsertMetaAdsAdDaily(rows: MetaAdsAdDailyInsert[]): Promise<numb
 
 export function upsertMetaAdsAdDailyBreakdowns(rows: MetaAdsAdDailyBreakdownInsert[]): Promise<number> {
   return upsertChunks(rows, (chunk) => getDb().from("meta_ads_ad_daily_breakdowns").upsert(chunk, { onConflict: "date,ad_id,breakdown,value" }), "upsertMetaAdsAdDailyBreakdowns");
+}
+
+export function upsertMetaAdsVideoRetention(rows: Insert<"meta_ads_video_retention">[]): Promise<number> {
+  return upsertChunks(rows, (chunk) => getDb().from("meta_ads_video_retention").upsert(chunk, { onConflict: "product_id,ad_id,since,until" }), "upsertMetaAdsVideoRetention");
 }
 
 export async function addMetaAdsChange(input: MetaAdsChangeInsert): Promise<string> {
