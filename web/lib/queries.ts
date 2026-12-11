@@ -97,14 +97,22 @@ export async function impressionRanks(productId: string): Promise<Map<string, Im
   for (let from = 0; ; from += 1000) {
     const res = await db
       .from("ad_library_observations")
-      .select("scrape_run_id,ad_id,rank,observed_at")
+      .select("scrape_run_id,ad_id,rank,observed_at,ad:ads(collation_id)")
       .in("scrape_run_id", runIds)
       .eq("sort_mode", "total_impressions")
       .order("scrape_run_id")
       .order("ad_id")
       .range(from, from + 999);
     if (res.error) fail("ad_library_observations", res.error);
-    rows.push(...(res.data ?? []).map((o) => ({ runId: o.scrape_run_id, adId: o.ad_id, rank: o.rank, observedAt: o.observed_at })));
+    rows.push(
+      ...(res.data ?? []).map((o) => ({
+        runId: o.scrape_run_id,
+        adId: o.ad_id,
+        rank: o.rank,
+        observedAt: o.observed_at,
+        collationId: (o.ad as unknown as { collation_id: string | null } | null)?.collation_id ?? null,
+      })),
+    );
     if ((res.data ?? []).length < 1000) break;
   }
   return currentRanks(picked, rows);
