@@ -101,3 +101,53 @@ export async function insertAdLibraryObservation(input: AdLibraryObservationInse
   const res = await getDb().from("ad_library_observations").upsert(input, { onConflict: "scrape_run_id,ad_id" });
   if (res.error) throw new Error(`insertAdLibraryObservation: ${res.error.message}`);
 }
+
+/** Active ads from the previous ScrapeCreators run's top ranks that did not appear in the current run. */
+export async function listVanishedTopAds(trackedSourceId: string, currentRunId: string, seenAdIds: string[], maxRank = 30, limit = 25): Promise<{ id: string; externalId: string }[]> {
+  const db = getDb();
+  const prevRun = await db
+    .from("scrape_runs")
+    .select("id")
+    .eq("tracked_source_id", trackedSourceId)
+    .eq("collector", "scrapecreators")
+    .neq("id", currentRunId)
+    .gt("ads_seen", 0)
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (prevRun.error) throw new Error(`listVanishedTopAds prevRun: ${prevRun.error.message}`);
+  if (!prevRun.data) return [];
+
+  const obs = await db
+    .from("ad_library_observations")
+    .select("ad_id,rank,ad:ads(id,external_id,is_active)")
+    .eq("scrape_run_id", prevRun.data.id)
+    .lte("rank", maxRank)
+    .order("rank", { ascending: true });
+  if (obs.error) throw new Error(`listVanishedTopAds observations: ${obs.error.message}`);
+
+  const seen = new Set(seenAdIds);
+  const out: { id: string; externalId: string }[] = [];
+  const added = new Set<string>();
+  for (const row of (obs.data ?? []) as unknown as { ad_id: string; ad: { id: string; external_id: string; is_active: boolean | null } | null }[]) {
+    if (!row.ad || seen.has(row.ad.id) || added.has(row.ad.id) || row.ad.is_active === false) continue;
+    added.add(row.ad.id);
+    out.push({ id: row.ad.id, externalId: row.ad.external_id });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Set one ad ended; when Meta returned an exact end date, store it even if end_date was already set. */
+export async function setAdEnded(adId: string, endedAt: string, exactEndDate = false): Promise<void> {
+  const db = getDb();
+  if (exactEndDate) {
+    const res = await db.from("ads").update({ is_active: false, end_date: endedAt }).eq("id", adId);
+    if (res.error) throw new Error(`setAdEnded: ${res.error.message}`);
+    return;
+  }
+  const endDates = await db.from("ads").update({ end_date: endedAt }).eq("id", adId).is("end_date", null);
+  if (endDates.error) throw new Error(`setAdEnded end_date: ${endDates.error.message}`);
+  const res = await db.from("ads").update({ is_active: false }).eq("id", adId);
+  if (res.error) throw new Error(`setAdEnded: ${res.error.message}`);
+}

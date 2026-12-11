@@ -12,6 +12,7 @@ export interface TrackedSourceItem {
   label: string | null;
   enabled: boolean;
   relation: string | null;
+  status?: string | null;
   /** Social: the first sync links the source to a stored account. Ads: set after the first scrape. */
   synced: boolean;
   lastScrapedAt: string | null;
@@ -39,6 +40,7 @@ export async function listTrackedSourceItems(productId: string, scope: TrackedSo
         label: s.label,
         enabled: s.enabled,
         relation,
+        status: typeof cfg.status === "string" ? cfg.status : null,
         synced: scope.kind === "social" ? typeof cfg.account_id === "string" : s.last_scraped_at != null,
         lastScrapedAt: s.last_scraped_at,
       },
@@ -47,12 +49,14 @@ export async function listTrackedSourceItems(productId: string, scope: TrackedSo
 }
 
 /** Public page for a tracked source, for linking out from the manage list. */
-export function trackedSourceUrl(s: Pick<TrackedSourceItem, "source" | "kind" | "value" | "country">): string | null {
+export function trackedSourceUrl(s: Pick<TrackedSourceItem, "source" | "kind" | "value" | "country" | "status">): string | null {
   if (s.source === "instagram") return `https://www.instagram.com/${s.value}/`;
   if (s.source === "tiktok") return `https://www.tiktok.com/@${s.value}`;
   if (s.source === "facebook") return s.value;
   if (s.source === "meta") {
-    const p = new URLSearchParams({ active_status: "all", ad_type: "all", country: s.country, media_type: "all" });
+    const status = s.status?.trim().toLowerCase();
+    const activeStatus = status === "all" || status === "inactive" ? status : "active";
+    const p = new URLSearchParams({ active_status: activeStatus, ad_type: "all", country: s.country, media_type: "all" });
     if (s.kind === "page") p.set("view_all_page_id", s.value), p.set("search_type", "page");
     else p.set("q", s.value), p.set("search_type", "keyword_unordered");
     p.set("sort_data[mode]", "total_impressions");

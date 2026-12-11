@@ -63,31 +63,70 @@ export interface RankObservation {
   adId: string;
   rank: number;
   observedAt: string;
+  collationId?: string | null;
+}
+
+const rankKeyOf = (o: Pick<RankObservation, "adId" | "collationId">) => (o.collationId ? `c:${o.collationId}` : `a:${o.adId}`);
+
+/**
+ * Collapse duplicate collations inside one run so every collation card gets a dense rank without gaps.
+ * Idempotent for runs already written with collation ranks, and preserves sparse ranks when no duplicates exist.
+ */
+function normalizeRunRanks(obs: RankObservation[]): { obs: RankObservation; key: string; cardRank: number }[] {
+  const sorted = [...obs].sort((a, b) => a.rank - b.rank || a.observedAt.localeCompare(b.observedAt) || a.adId.localeCompare(b.adId));
+  const byKey = new Map<string, number>();
+  const usedRaw = new Set<number>();
+  let dups = 0;
+  return sorted.map((o) => {
+    const key = rankKeyOf(o);
+    const existing = byKey.get(key);
+    if (existing != null) {
+      if (!usedRaw.has(o.rank)) {
+        usedRaw.add(o.rank);
+        dups++;
+      }
+      return { obs: o, key, cardRank: existing };
+    }
+    usedRaw.add(o.rank);
+    const cardRank = Math.max(1, o.rank - dups);
+    byKey.set(key, cardRank);
+    return { obs: o, key, cardRank };
+  });
 }
 
 /**
  * Current rank per ad from the runs pickRankRuns chose. An ad the newest run did not see, at a rank that run
- * did reach, has left the top of the list and gets no rank. An ad surfaced by several sources keeps its best rank.
+ * did reach, has left the top of the list and gets no rank. Multiple ads in the same collation share one card
+ * rank, and movement (prevRank) tracks the collation across scrapes. An ad surfaced by several sources keeps its
+ * best rank.
  */
 export function currentRanks(picked: { current: RankRun[]; previous: RankRun | null }[], observations: RankObservation[]): Map<string, ImpressionRank> {
   const byRun = new Map<string, RankObservation[]>();
   for (const o of observations) byRun.set(o.runId, [...(byRun.get(o.runId) ?? []), o]);
   const out = new Map<string, ImpressionRank>();
   for (const { current, previous } of picked) {
-    const source = new Map<string, ImpressionRank>();
+    const source = new Map<string, { rank: ImpressionRank; key: string }>();
+    const seenKeys = new Set<string>();
     let depth = 0;
     for (const run of current) {
-      const obs = byRun.get(run.id) ?? [];
-      for (const o of obs) {
-        if (o.rank > depth && !source.has(o.adId)) source.set(o.adId, { rank: o.rank, prevRank: null, observedAt: o.observedAt });
+      const obs = normalizeRunRanks(byRun.get(run.id) ?? []);
+      const runKeys = new Set<string>();
+      for (const { obs: o, key, cardRank } of obs) {
+        if (cardRank > depth && !seenKeys.has(key) && !source.has(o.adId)) {
+          source.set(o.adId, { rank: { rank: cardRank, prevRank: null, observedAt: o.observedAt }, key });
+        }
+        runKeys.add(key);
       }
-      depth = Math.max(depth, ...obs.map((o) => o.rank));
+      for (const key of runKeys) seenKeys.add(key);
+      depth = Math.max(depth, ...obs.map((o) => o.cardRank));
     }
-    for (const o of previous ? (byRun.get(previous.id) ?? []) : []) {
-      const r = source.get(o.adId);
-      if (r) r.prevRank = Math.min(r.prevRank ?? Infinity, o.rank);
+    const prevByKey = new Map<string, number>();
+    for (const { key, cardRank } of previous ? normalizeRunRanks(byRun.get(previous.id) ?? []) : []) {
+      prevByKey.set(key, Math.min(prevByKey.get(key) ?? Infinity, cardRank));
     }
-    for (const [adId, r] of source) {
+    for (const [adId, { rank: r, key }] of source) {
+      const prev = prevByKey.get(key);
+      if (prev != null) r.prevRank = prev;
       const cur = out.get(adId);
       if (!cur || r.rank < cur.rank) out.set(adId, r);
     }
@@ -221,7 +260,16 @@ export function groupAdCards(rows: AdSourceRow[], ranks: Map<string, ImpressionR
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()].map((g) => {
-    const rep = [...g].sort((a, b) => (ranks.get(a.id)?.rank ?? Infinity) - (ranks.get(b.id)?.rank ?? Infinity) || (b.startDate ?? "").localeCompare(a.startDate ?? ""))[0]!;
+    const rep = [...g].sort((a, b) => {
+      const ra = ranks.get(a.id);
+      const rb = ranks.get(b.id);
+      const rankDiff = (ra?.rank ?? Infinity) - (rb?.rank ?? Infinity);
+      if (rankDiff !== 0) return rankDiff;
+      if (ra && rb) {
+        return ra.observedAt.localeCompare(rb.observedAt) || (a.startDate ?? "\uffff").localeCompare(b.startDate ?? "\uffff");
+      }
+      return (b.startDate ?? "").localeCompare(a.startDate ?? "");
+    })[0]!;
     const rank = ranks.get(rep.id) ?? null;
     const versions = Math.max(g.length, ...g.map((r) => r.collationCount ?? 1));
     return {

@@ -73,6 +73,18 @@ test("groupAdCards keeps one card per collation, shown by its best-ranked ad", (
   );
   assert.equal(cards[0]!.rank?.rank, 3);
   assert.equal(groupAdCards([row("a", { collationId: "c", collationCount: 7 })], new Map(), NOW)[0]!.versions, 7);
+
+  // When two ads in a collation share the same rank, pick the first-observed / earliest-started one so longevity & winner status stay intact.
+  const tied = groupAdCards(
+    [row("newer", { collationId: "c", startDate: daysAgo(2) }), row("original", { collationId: "c", startDate: daysAgo(40) })],
+    new Map([
+      ["newer", { rank: 1, prevRank: null, observedAt: "2026-10-08T00:02:00Z" }],
+      ["original", { rank: 1, prevRank: null, observedAt: "2026-10-08T00:00:01Z" }],
+    ]),
+    NOW,
+  );
+  assert.equal(tied[0]!.id, "original");
+  assert.equal(tied[0]!.winner, true);
 });
 
 test("sortAdCards orders by rank, launch date, longevity and variants", () => {
@@ -271,6 +283,26 @@ test("currentRanks drops an ad that left the part of the list the newest run rea
 test("currentRanks keeps an ad's best rank across sources", () => {
   const picked = pickRankRuns([run("r1", "2026-10-08T10:00:00Z", "done", 5, "s1"), run("r2", "2026-10-08T10:00:00Z", "done", 5, "s2")], NOW);
   assert.equal(currentRanks(picked, [...obs("r1", { a: 5 }), ...obs("r2", { a: 2 })]).get("a")?.rank, 2);
+});
+
+test("currentRanks collapses duplicate collations to dense card ranks and preserves movement across collation members", () => {
+  const picked = pickRankRuns([run("prev", "2026-10-07T12:00:00Z", "done", 5), run("curr", "2026-10-08T12:00:00Z", "done", 5)], NOW);
+  const ranks = currentRanks(picked, [
+    // Previous run stored legacy raw row ranks with duplicate collations: c2 at card #1, c1 at card #2, c3 at card #3.
+    { runId: "prev", adId: "old-b1", rank: 1, observedAt: "prev-t", collationId: "c2" },
+    { runId: "prev", adId: "old-b2", rank: 2, observedAt: "prev-t", collationId: "c2" },
+    { runId: "prev", adId: "old-a1", rank: 3, observedAt: "prev-t", collationId: "c1" },
+    { runId: "prev", adId: "solo", rank: 4, observedAt: "prev-t", collationId: null },
+    // Current run uses dense collation ranks and a different ad id represents collation c1.
+    { runId: "curr", adId: "new-a2", rank: 1, observedAt: "curr-t", collationId: "c1" },
+    { runId: "curr", adId: "new-a3", rank: 1, observedAt: "curr-t", collationId: "c1" },
+    { runId: "curr", adId: "old-b1", rank: 2, observedAt: "curr-t", collationId: "c2" },
+    { runId: "curr", adId: "solo", rank: 3, observedAt: "curr-t", collationId: null },
+  ]);
+  assert.deepEqual(ranks.get("new-a2"), { rank: 1, prevRank: 2, observedAt: "curr-t" });
+  assert.deepEqual(ranks.get("new-a3"), { rank: 1, prevRank: 2, observedAt: "curr-t" });
+  assert.deepEqual(ranks.get("old-b1"), { rank: 2, prevRank: 1, observedAt: "curr-t" });
+  assert.deepEqual(ranks.get("solo"), { rank: 3, prevRank: 3, observedAt: "curr-t" });
 });
 
 test("ranksAsOf reports the stalest and freshest advertiser", () => {

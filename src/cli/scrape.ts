@@ -1,11 +1,14 @@
 import { parseArgs } from "node:util";
-import { finishScrapeRun, insertAdLibraryObservation, markUnseenAdsEnded, startScrapeRun } from "../db/ads.ts";
+import { finishScrapeRun, insertAdLibraryObservation, listVanishedTopAds, markUnseenAdsEnded, setAdEnded, startScrapeRun } from "../db/ads.ts";
 import { getTrackedSource, listTrackedSources, markSourceScraped, requireProduct } from "../db/products.ts";
 import { optionalEnv } from "../lib/env.ts";
 import { requireIntegration } from "../lib/integrations.ts";
+import { scrapeCreatorsGet } from "../lib/scrapecreators.ts";
 import { ingestAd, type IngestStats } from "../scrape/ingest.ts";
+import { createCollationRanker, shouldVerifyVanishedTopAds } from "../scrape/rank.ts";
 import { shouldMarkEnded } from "../scrape/should-mark-ended.ts";
 import { getSource, knownCollectors, knownSources } from "../sources/index.ts";
+import { normalizeAdDetail } from "../sources/meta/normalize.ts";
 
 const HELP = `Usage: pnpm scrape --product <id|slug> [options]
 
@@ -72,6 +75,7 @@ for (const ts of sources) {
   const stats: IngestStats = { adsSeen: 0, adsNew: 0, creativesNew: 0 };
   let creditsUsed = 0;
   const seenAdIds = new Set<string>();
+  const rankOf = createCollationRanker();
   try {
     src.validate(ts);
     await src.collect(ts, {
@@ -85,7 +89,7 @@ for (const ts of sources) {
       onBatch: async (batch) => {
         for (const ad of batch) {
           if (stats.adsSeen >= maxAds) return;
-          const rank = stats.adsSeen + 1;
+          const rank = rankOf(ad);
           console.log(`[${rank}] ${ad.externalId} ${ad.advertiserName ?? ""} media=${ad.media.length}`);
           const adId = await ingestAd(
             ad,
@@ -116,6 +120,23 @@ for (const ts of sources) {
     if (shouldMarkEnded({ collector: src.collector, status, adsSeen: stats.adsSeen, maxAds })) {
       const marked = await markUnseenAdsEnded(ts.id, [...seenAdIds], new Date().toISOString());
       console.log(`-- marked ${marked} ads ended`);
+    } else if (shouldVerifyVanishedTopAds({ collector: src.collector, status, adsSeen: stats.adsSeen, maxAds })) {
+      const vanished = await listVanishedTopAds(ts.id, runId, [...seenAdIds]);
+      let ended = 0;
+      for (const item of vanished) {
+        try {
+          const { body, creditsCharged } = await scrapeCreatorsGet("/v1/facebook/adLibrary/ad", { id: item.externalId });
+          creditsUsed += creditsCharged;
+          const detail = normalizeAdDetail(body);
+          if (detail.isActive === false) {
+            await setAdEnded(item.id, detail.endDate?.toISOString() ?? new Date().toISOString(), detail.endDate != null);
+            ended++;
+          }
+        } catch (err) {
+          console.log(`  ! vanished check ${item.externalId}: ${(err as Error).message}`);
+        }
+      }
+      if (vanished.length) console.log(`-- verified ${vanished.length} vanished top ad(s), ${ended} ended`);
     }
     await markSourceScraped(ts.id);
     await finishScrapeRun(runId, {
